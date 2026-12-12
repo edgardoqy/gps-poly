@@ -28,6 +28,7 @@ button:hover:not(:disabled){filter:brightness(.96)}
 .small{font-size:.8rem;color:#526879;line-height:1.45}
 .readout{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
 .metric{background:#f4f7f9;padding:10px;border-radius:8px}
+.metric.full{grid-column:1 / -1}
 .metric span{display:block;color:#607585;font-size:.75rem}
 .metric b{font-size:1.05rem;font-variant-numeric:tabular-nums}
 .manual-box{margin-top:10px;padding:10px;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:8px}
@@ -72,8 +73,7 @@ footer{max-width:1200px;margin:0 auto;padding:0 14px 20px;color:#617585;font-siz
   <div class="readout">
     <div class="metric"><span>Latitud actual</span><b id="lat">—</b></div>
     <div class="metric"><span>Longitud actual</span><b id="lon">—</b></div>
-    <div class="metric"><span>Puntos del polígono</span><b id="count">0</b></div>
-    <div class="metric"><span>Precisión GPS</span><b id="accuracy">—</b></div>
+    <div class="metric full"><span>Puntos del polígono</span><b id="count">0</b></div>
   </div>
 
   <details class="manual-box">
@@ -134,7 +134,6 @@ const svg = $("drawing");
 const NS = "http://www.w3.org/2000/svg";
 let polygons = [];
 let current = [];
-let currentPosition = null;
 let zoom = 1;
 
 function setStatus(title, detail="", isError=false) {
@@ -161,28 +160,16 @@ function updateReadout() {
   $("zoomValue").textContent = `${Math.round(zoom*100)} %`;
 }
 
-function registrarPunto(lat, lon, accuracy = 0) {
-  currentPosition = {lat, lon, accuracy};
+function registrarPunto(lat, lon) {
   $("lat").textContent = fmt(lat, 6);
   $("lon").textContent = fmt(lon, 6);
-  $("accuracy").textContent = accuracy ? `±${fmt(accuracy, 1)} m` : "Manual";
-  current.push({...currentPosition, time: new Date().toISOString()});
+  current.push({lat, lon, time: new Date().toISOString()});
   setStatus(
     "Punto capturado correctamente.",
-    `Coordenadas: ${fmt(lat, 6)}, ${fmt(lon, 6)}${accuracy ? ` · Precisión: ±${fmt(accuracy, 1)} m` : ""}.`
+    `Coordenadas: ${fmt(lat, 6)}, ${fmt(lon, 6)}.`
   );
   updateReadout();
   render();
-}
-
-function solicitarGPS(altaPrecision) {
-  return new Promise((resolve, reject) => {
-    navigator.geolocation.getCurrentPosition(resolve, reject, {
-      enableHighAccuracy: altaPrecision,
-      timeout: altaPrecision ? 12000 : 15000,
-      maximumAge: 0
-    });
-  });
 }
 
 async function getPosition() {
@@ -206,7 +193,6 @@ async function getPosition() {
     return;
   }
 
-  // Verificar estado de permisos antes de pedir ubicación
   if (navigator.permissions && navigator.permissions.query) {
     try {
       const perm = await navigator.permissions.query({ name: "geolocation" });
@@ -221,35 +207,21 @@ async function getPosition() {
     } catch (_) {}
   }
 
-  setStatus("Solicitando ubicación GPS de alta precisión…", "Espere un momento.");
+  setStatus("Solicitando coordenadas…", "Espere un momento.");
 
-  try {
-    // Intento 1: Alta precisión (satélite GPS)
-    const pos = await solicitarGPS(true);
-    registrarPunto(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
-  } catch (err1) {
-    // Si falló por tiempo o señal (no por permiso denegado), intentar con red/Wi-Fi
-    if (err1.code !== 1) {
-      setStatus("Reintentando con ubicación por red/Wi-Fi…", "El satélite tardó demasiado.");
-      try {
-        const pos2 = await solicitarGPS(false);
-        registrarPunto(pos2.coords.latitude, pos2.coords.longitude, pos2.coords.accuracy);
-        return;
-      } catch (err2) {
-        mostrarErrorGPS(err2);
-        return;
-      }
-    }
-    mostrarErrorGPS(err1);
-  }
+  navigator.geolocation.getCurrentPosition(
+    pos => registrarPunto(pos.coords.latitude, pos.coords.longitude),
+    err => mostrarErrorGPS(err),
+    { timeout: 15000, maximumAge: 0 }
+  );
 }
 
 function mostrarErrorGPS(err) {
   const diagnostico = ` [Protocolo: ${window.location.protocol} | Código ${err.code}: ${err.message}]`;
   const messages = {
     1: "El navegador o WebView rechazó el permiso. Si usas una app editora de código, ábrelo directamente en Chrome desde una URL https://.",
-    2: "No se pudo obtener la señal GPS. Verifica que la ubicación del teléfono esté encendida.",
-    3: "Tiempo de espera agotado. Sal a un espacio más despejado e inténtalo de nuevo."
+    2: "No se pudo obtener la ubicación. Verifica que la ubicación del teléfono esté encendida.",
+    3: "Tiempo de espera agotado. Inténtalo de nuevo."
   };
   setStatus("No se pudo capturar el punto.", (messages[err.code] || err.message) + diagnostico, true);
 }
@@ -261,7 +233,7 @@ function addManualPoint() {
     setStatus("Coordenadas inválidas.", "Ingresa valores válidos de latitud (-90 a 90) y longitud (-180 a 180).", true);
     return;
   }
-  registrarPunto(lat, lon, 0);
+  registrarPunto(lat, lon);
   $("manualLat").value = "";
   $("manualLon").value = "";
 }
