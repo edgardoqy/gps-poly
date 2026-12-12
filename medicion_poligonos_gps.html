@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#123b5d">
+<title>Medición de polígonos GPS</title>
+<style>
+:root{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#172b3a;background:#eef3f7}
+*{box-sizing:border-box}
+body{margin:0}
+header{background:#123b5d;color:white;padding:16px 20px}
+header h1{font-size:clamp(1.15rem,3vw,1.65rem);margin:0 0 4px}
+header p{margin:0;color:#d7e6f1;font-size:.9rem}
+main{max-width:1200px;margin:auto;padding:14px;display:grid;grid-template-columns:minmax(270px,350px) 1fr;gap:14px}
+.panel,.workspace{background:white;border:1px solid #d9e2e9;border-radius:12px;padding:14px;box-shadow:0 2px 8px #16324a0b;min-width:0}
+h2{font-size:1.02rem;margin:0 0 12px}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+button{border:0;border-radius:8px;padding:11px 10px;font-weight:650;font-size:.91rem;cursor:pointer;background:#e6eef4;color:#15364e;min-height:42px}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.primary{background:#1267a5;color:white}
+button.success{background:#16845b;color:white}
+button.warn{background:#a94a36;color:white}
+button:hover:not(:disabled){filter:brightness(.96)}
+.status{margin:12px 0;padding:10px;border-radius:8px;background:#f0f5f8;font-size:.88rem;line-height:1.45}
+.status strong{display:block}
+.small{font-size:.8rem;color:#526879;line-height:1.45}
+.readout{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+.metric{background:#f4f7f9;padding:10px;border-radius:8px}
+.metric span{display:block;color:#607585;font-size:.75rem}
+.metric b{font-size:1.05rem;font-variant-numeric:tabular-nums}
+.coords{max-height:220px;overflow:auto;border:1px solid #e1e8ed;border-radius:8px;margin-top:10px}
+table{width:100%;border-collapse:collapse;font-size:.78rem}
+th,td{text-align:left;padding:7px;border-bottom:1px solid #edf1f4;white-space:nowrap}
+th{position:sticky;top:0;background:#f5f8fa}
+.polylist{margin-top:12px;display:grid;gap:6px}
+.polyitem{font-size:.83rem;padding:8px;border:1px solid #e3eaf0;border-radius:7px}
+.canvas-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.zoom{display:flex;gap:6px;align-items:center}
+.zoom button{min-width:42px;padding:8px}
+#zoomValue{font-size:.8rem;min-width:48px;text-align:center}
+#drawing{display:block;width:100%;height:min(68vh,680px);min-height:360px;background:#fbfdfe;border:1px solid #dce5eb;border-radius:8px;touch-action:pan-y}
+.legend{font-size:.8rem;color:#536a7a;margin-top:8px}
+footer{max-width:1200px;margin:0 auto;padding:0 14px 20px;color:#617585;font-size:.78rem}
+@media(max-width:800px){main{grid-template-columns:1fr}.panel{order:1}.workspace{order:2}#drawing{height:58vh;min-height:330px}}
+@media(max-width:420px){main{padding:8px;gap:8px}.panel,.workspace{padding:10px}.actions{grid-template-columns:1fr 1fr}button{font-size:.83rem;padding:10px 7px}#drawing{min-height:300px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Medición de polígonos mediante GPS</h1>
+  <p>Captura coordenadas, calcula distancias y áreas, y visualiza varios polígonos en un mismo plano.</p>
+</header>
+<main>
+<section class="panel">
+  <h2>Captura GPS</h2>
+  <div class="actions">
+    <button id="capture" class="primary">＋ Capturar punto</button>
+    <button id="close" class="success" disabled>Cerrar polígono</button>
+    <button id="next" disabled>Nuevo polígono</button>
+    <button id="undo" disabled>Deshacer punto</button>
+    <button id="clear" class="warn">Borrar todo</button>
+    <button id="export" disabled>Descargar PNG</button>
+  </div>
+  <div class="status" id="status" role="status" aria-live="polite">
+    <strong>Listo para capturar.</strong> Active la ubicación del dispositivo y permita el acceso cuando el navegador lo solicite.
+  </div>
+  <div class="readout">
+    <div class="metric"><span>Latitud actual</span><b id="lat">—</b></div>
+    <div class="metric"><span>Longitud actual</span><b id="lon">—</b></div>
+    <div class="metric"><span>Puntos del polígono</span><b id="count">0</b></div>
+    <div class="metric"><span>Precisión GPS</span><b id="accuracy">—</b></div>
+  </div>
+  <p class="small">Cada pulsación en “Capturar punto” registra la posición GPS disponible en ese momento. La precisión depende del dispositivo, la señal y el entorno.</p>
+  <h2 style="margin-top:16px">Coordenadas capturadas</h2>
+  <div class="coords">
+    <table><thead><tr><th>#</th><th>Latitud</th><th>Longitud</th></tr></thead><tbody id="coordRows"><tr><td colspan="3">Aún no hay puntos.</td></tr></tbody></table>
+  </div>
+  <div class="polylist" id="polyList"></div>
+</section>
+<section class="workspace">
+  <div class="canvas-head">
+    <h2 style="margin:0">Plano de polígonos</h2>
+    <div class="zoom">
+      <button id="zoomOut" aria-label="Alejar">−</button>
+      <span id="zoomValue">100 %</span>
+      <button id="zoomIn" aria-label="Acercar">＋</button>
+      <button id="fit">Ajustar</button>
+    </div>
+  </div>
+  <svg id="drawing" viewBox="0 0 1000 700" role="img" aria-label="Gráfico vectorial de los polígonos capturados">
+    <defs><pattern id="grid" width="25" height="25" patternUnits="userSpaceOnUse"><path d="M 25 0 L 0 0 0 25" fill="none" stroke="#eaf0f4" stroke-width="1"/></pattern></defs>
+    <rect width="1000" height="700" fill="url(#grid)"/>
+    <text x="500" y="350" text-anchor="middle" fill="#8a9aa6" font-size="22">Los polígonos aparecerán aquí</text>
+  </svg>
+  <div class="legend">Los lados muestran sus longitudes en metros. El área se indica dentro de cada polígono. Use el zoom o “Ajustar” para encuadrar todos los polígonos.</div>
+</section>
+</main>
+<footer>
+  Requiere conexión segura HTTPS (o localhost) y permiso de ubicación. Los datos se mantienen en esta página mientras esté abierta; descargue el PNG para conservar una imagen del plano.
+</footer>
+<script>
+"use strict";
+
+// Distancia geodésica entre dos coordenadas (latitud, longitud), en metros.
+function distancia(coord1, coord2) {
+  const [lat1, lon1] = coord1;
+  const [lat2, lon2] = coord2;
+  const R = 6371000;
+  const rad = grados => grados * Math.PI / 180;
+  const dlat = rad(lat2 - lat1);
+  const dlon = rad(lon2 - lon1);
+  const a = Math.sin(dlat / 2) ** 2 +
+    Math.cos(rad(lat1)) * Math.cos(rad(lat2)) *
+    Math.sin(dlon / 2) ** 2;
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
+const $ = id => document.getElementById(id);
+const svg = $("drawing");
+const NS = "http://www.w3.org/2000/svg";
+let polygons = [];
+let current = [];
+let currentPosition = null;
+let zoom = 1;
+let view = {x:0, y:0, w:1000, h:700};
+let watchId = null;
+
+function setStatus(title, detail="") {
+  $("status").innerHTML = `<strong>${title}</strong>${detail}`;
+}
+function fmt(n, digits=2) { return Number(n).toFixed(digits); }
+function currentOpen() { return current.length > 0; }
+
+function updateReadout() {
+  $("count").textContent = current.length;
+  $("capture").disabled = false;
+  $("close").disabled = current.length < 3;
+  $("next").disabled = current.length === 0 || currentOpen();
+  $("undo").disabled = current.length === 0;
+  $("export").disabled = polygons.length === 0 && current.length === 0;
+  $("coordRows").innerHTML = current.length
+    ? current.map((p,i)=>`<tr><td>${i+1}</td><td>${fmt(p.lat,6)}</td><td>${fmt(p.lon,6)}</td></tr>`).join("")
+    : '<tr><td colspan="3">Aún no hay puntos.</td></tr>';
+  $("polyList").innerHTML = polygons.map((p,i)=>
+    `<div class="polyitem"><b>Polígono ${i+1}</b> · ${p.points.length} vértices · Área: ${fmt(p.area,2)} m² · Perímetro: ${fmt(p.perimeter,2)} m</div>`
+  ).join("");
+  $("zoomValue").textContent = `${Math.round(zoom*100)} %`;
+}
+
+function getPosition() {
+  if (!("geolocation" in navigator)) {
+    setStatus("Geolocalización no disponible.", " Este navegador o dispositivo no ofrece acceso al GPS.");
+    return;
+  }
+  if (!window.isSecureContext) {
+    setStatus("Se requiere una conexión segura.", " Abra esta página mediante HTTPS o desde localhost para permitir el acceso a la ubicación.");
+    return;
+  }
+  setStatus("Solicitando ubicación…", " Espere a que el dispositivo obtenga una posición GPS.");
+  navigator.geolocation.getCurrentPosition(pos => {
+    currentPosition = {lat:pos.coords.latitude, lon:pos.coords.longitude, accuracy:pos.coords.accuracy};
+    $("lat").textContent = fmt(currentPosition.lat,6);
+    $("lon").textContent = fmt(currentPosition.lon,6);
+    $("accuracy").textContent = `±${fmt(currentPosition.accuracy,1)} m`;
+    const point = {...currentPosition, time: new Date().toISOString()};
+    current.push(point);
+    setStatus("Punto capturado correctamente.", ` Coordenadas: ${fmt(point.lat,6)}, ${fmt(point.lon,6)}. Precisión informada: ±${fmt(point.accuracy,1)} m.`);
+    updateReadout();
+    render();
+  }, err => {
+    const messages = {
+      1:"Permiso denegado. Autorice la ubicación en los permisos del navegador.",
+      2:"No se pudo determinar la ubicación. Compruebe el GPS y vuelva a intentarlo.",
+      3:"La solicitud de ubicación agotó el tiempo. Inténtelo nuevamente."
+    };
+    setStatus("No se pudo capturar el punto.", messages[err.code] || err.message);
+  }, {enableHighAccuracy:true, timeout:20000, maximumAge:0});
+}
+
+function areaPoligono(points) {
+  // Proyección local equirectangular en metros; apropiada para polígonos de extensión local.
+  const lat0 = points.reduce((s,p)=>s+p.lat,0)/points.length * Math.PI/180;
+  const R = 6371000;
+  const xy = points.map(p=>({x:R*p.lon*Math.PI/180*Math.cos(lat0), y:R*p.lat*Math.PI/180}));
+  let sum = 0;
+  for (let i=0;i<xy.length;i++) {
+    const a=xy[i], b=xy[(i+1)%xy.length];
+    sum += a.x*b.y-b.x*a.y;
+  }
+  return Math.abs(sum)/2;
+}
+function perimetro(points) {
+  let sum=0;
+  for(let i=0;i<points.length;i++) sum+=distancia([points[i].lat,points[i].lon],[points[(i+1)%points.length].lat,points[(i+1)%points.length].lon]);
+  return sum;
+}
+function closePolygon() {
+  if(current.length<3) return;
+  const pts=current.slice();
+  polygons.push({points:pts, area:areaPoligono(pts), perimeter:perimetro(pts)});
+  current=[];
+  updateReadout();
+  setStatus("Polígono cerrado.", ` Área: ${fmt(polygons[polygons.length-1].area,2)} m². Puede iniciar otro polígono.`);
+  render(true);
+}
+function newPolygon() {
+  if(current.length) return;
+  setStatus("Nuevo polígono.", " Pulse “Capturar punto” para registrar el primer vértice.");
+  updateReadout();
+}
+function undoPoint() {
+  if(current.length) current.pop();
+  updateReadout(); render();
+  setStatus("Último punto eliminado.", " Puede continuar capturando coordenadas.");
+}
+function clearAll() {
+  if(!confirm("¿Desea borrar todos los polígonos y puntos capturados?")) return;
+  polygons=[]; current=[]; zoom=1;
+  view={x:0,y:0,w:1000,h:700};
+  updateReadout(); render();
+  setStatus("Lienzo reiniciado.", " Puede comenzar una nueva captura.");
+}
+
+function allPoints() {
+  return [...polygons.flatMap(p=>p.points),...current];
+}
+function project(points) {
+  const lat0=points.reduce((s,p)=>s+p.lat,0)/points.length*Math.PI/180;
+  const R=6371000;
+  return points.map(p=>({x:R*p.lon*Math.PI/180*Math.cos(lat0),y:-R*p.lat*Math.PI/180}));
+}
+function svgEl(tag,attrs={},text="") {
+  const el=document.createElementNS(NS,tag);
+  Object.entries(attrs).forEach(([k,v])=>el.setAttribute(k,v));
+  if(text) el.textContent=text;
+  return el;
+}
+function label(x,y,text,size=15,weight="600") {
+  const t=svgEl("text",{x,y,"text-anchor":"middle","dominant-baseline":"middle","font-size":size,"font-weight":weight,fill:"#19364b",stroke:"#ffffff","stroke-width":4,"paint-order":"stroke"});
+  t.textContent=text; return t;
+}
+function render(fit=false) {
+  const pts=allPoints();
+  while(svg.firstChild) svg.removeChild(svg.firstChild);
+  const defs=svgEl("defs");
+  const pattern=svgEl("pattern",{id:"grid",width:25,height:25,patternUnits:"userSpaceOnUse"});
+  pattern.appendChild(svgEl("path",{d:"M 25 0 L 0 0 0 25",fill:"none",stroke:"#eaf0f4","stroke-width":1}));
+  defs.appendChild(pattern); svg.appendChild(defs);
+  svg.appendChild(svgEl("rect",{width:1000,height:700,fill:"#fbfdfe"}));
+  svg.appendChild(svgEl("rect",{width:1000,height:700,fill:"url(#grid)"}));
+  if(!pts.length) {
+    svg.appendChild(label(500,350,"Los polígonos aparecerán aquí",22,"400"));
+    return;
+  }
+
+  // Proyección común para que todos los polígonos compartan el mismo sistema de dibujo.
+  const lat0=pts.reduce((s,p)=>s+p.lat,0)/pts.length*Math.PI/180, R=6371000;
+  const projected=p=>({x:R*p.lon*Math.PI/180*Math.cos(lat0),y:-R*p.lat*Math.PI/180});
+  const groups=polygons.map(p=>({points:p.points,closed:true,area:p.area}));
+  if(current.length) groups.push({points:current,closed:false,area:null});
+  const projectedGroups=groups.map(g=>({...g,xy:g.points.map(projected)}));
+  const all=projectedGroups.flatMap(g=>g.xy);
+  let minX=Math.min(...all.map(p=>p.x)),maxX=Math.max(...all.map(p=>p.x));
+  let minY=Math.min(...all.map(p=>p.y)),maxY=Math.max(...all.map(p=>p.y));
+  let dx=maxX-minX,dy=maxY-minY;
+  if(dx<1) dx=10;if(dy<1)dy=10;
+  const pad=70, scale=Math.min((1000-2*pad)/dx,(700-2*pad)/dy)*zoom;
+  const cx=(minX+maxX)/2,cy=(minY+maxY)/2;
+  const map=p=>({x:500+(p.x-cx)*scale,y:350+(p.y-cy)*scale});
+  if(fit) zoom=1;
+  $("zoomValue").textContent=`${Math.round(zoom*100)} %`;
+
+  projectedGroups.forEach((g,idx)=>{
+    const xy=g.xy.map(map), color=["#1769aa","#e07824","#16845b","#8a56a8","#c34e62","#647b24"][idx%6];
+    if(g.closed) {
+      svg.appendChild(svgEl("polygon",{points:xy.map(p=>`${p.x},${p.y}`).join(" "),fill:color,"fill-opacity":.13,stroke:color,"stroke-width":3,"stroke-linejoin":"round"}));
+    } else if(xy.length>1) {
+      svg.appendChild(svgEl("polyline",{points:xy.map(p=>`${p.x},${p.y}`).join(" "),fill:"none",stroke:color,"stroke-width":3,"stroke-dasharray":"8 5","stroke-linejoin":"round"}));
+    }
+    xy.forEach((p,i)=>{
+      svg.appendChild(svgEl("circle",{cx:p.x,cy:p.y,r:5,fill:color,stroke:"white","stroke-width":2}));
+      svg.appendChild(label(p.x,p.y-15,`${i+1}`,12));
+      if(g.closed || i<xy.length-1) {
+        const j=(i+1)%xy.length, q=xy[j];
+        const meters=distancia([g.points[i].lat,g.points[i].lon],[g.points[j].lat,g.points[j].lon]);
+        const mx=(p.x+q.x)/2,my=(p.y+q.y)/2;
+        svg.appendChild(label(mx,my,`${fmt(meters,2)} m`,13));
+      }
+    });
+    if(g.closed) {
+      const center=xy.reduce((a,p)=>({x:a.x+p.x/xy.length,y:a.y+p.y/xy.length}),{x:0,y:0});
+      const area=g.area;
+      const areaText=area>=10000?`${fmt(area/10000,3)} ha`:`${fmt(area,2)} m²`;
+      const box=svgEl("rect",{x:center.x-66,y:center.y-17,width:132,height:34,rx:7,fill:"white","fill-opacity":.9,stroke:color,"stroke-width":1.5});
+      svg.appendChild(box);
+      const t=svgEl("text",{x:center.x,y:center.y+1,"text-anchor":"middle","dominant-baseline":"middle","font-size":15,"font-weight":700,fill:"#18384e"});
+      t.textContent=`Área: ${areaText}`;svg.appendChild(t);
+    }
+  });
+}
+function setZoom(factor) {
+  zoom=Math.max(.25,Math.min(8,zoom*factor));
+  render();
+}
+function fitView() { zoom=1;render(true); }
+
+function downloadPNG() {
+  const clone=svg.cloneNode(true);
+  clone.setAttribute("xmlns",NS);
+  clone.setAttribute("width","2000");clone.setAttribute("height","1400");
+  const source=new XMLSerializer().serializeToString(clone);
+  const blob=new Blob([source],{type:"image/svg+xml;charset=utf-8"});
+  const url=URL.createObjectURL(blob);
+  const img=new Image();
+  img.onload=()=>{
+    const canvas=document.createElement("canvas");canvas.width=2000;canvas.height=1400;
+    const ctx=canvas.getContext("2d");ctx.fillStyle="#ffffff";ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(img,0,0,canvas.width,canvas.height);
+    URL.revokeObjectURL(url);
+    canvas.toBlob(png=>{
+      if(!png){setStatus("No se pudo exportar la imagen.");return;}
+      const a=document.createElement("a");a.href=URL.createObjectURL(png);a.download="poligonos_gps.png";a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+    },"image/png");
+  };
+  img.onerror=()=>{URL.revokeObjectURL(url);setStatus("Error al generar el PNG.");};
+  img.src=url;
+}
+
+$("capture").addEventListener("click",getPosition);
+$("close").addEventListener("click",closePolygon);
+$("next").addEventListener("click",newPolygon);
+$("undo").addEventListener("click",undoPoint);
+$("clear").addEventListener("click",clearAll);
+$("export").addEventListener("click",downloadPNG);
+$("zoomIn").addEventListener("click",()=>setZoom(1.25));
+$("zoomOut").addEventListener("click",()=>setZoom(.8));
+$("fit").addEventListener("click",fitView);
+updateReadout();
+</script>
+</body>
+</html>
