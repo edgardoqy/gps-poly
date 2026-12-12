@@ -22,13 +22,17 @@ button.primary{background:#1267a5;color:white}
 button.success{background:#16845b;color:white}
 button.warn{background:#a94a36;color:white}
 button:hover:not(:disabled){filter:brightness(.96)}
-.status{margin:12px 0;padding:10px;border-radius:8px;background:#f0f5f8;font-size:.88rem;line-height:1.45}
-.status strong{display:block}
+.status{margin:12px 0;padding:10px;border-radius:8px;background:#f0f5f8;font-size:.86rem;line-height:1.45;word-break:break-word}
+.status strong{display:block;margin-bottom:3px}
+.status.error{background:#fdecea;color:#7a1c15;border:1px solid #f5c2be}
 .small{font-size:.8rem;color:#526879;line-height:1.45}
 .readout{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
 .metric{background:#f4f7f9;padding:10px;border-radius:8px}
 .metric span{display:block;color:#607585;font-size:.75rem}
 .metric b{font-size:1.05rem;font-variant-numeric:tabular-nums}
+.manual-box{margin-top:10px;padding:10px;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:8px}
+.manual-grid{display:grid;grid-template-columns:1fr 1fr auto;gap:6px;margin-top:6px}
+input{width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;font-size:.85rem}
 .coords{max-height:220px;overflow:auto;border:1px solid #e1e8ed;border-radius:8px;margin-top:10px}
 table{width:100%;border-collapse:collapse;font-size:.78rem}
 th,td{text-align:left;padding:7px;border-bottom:1px solid #edf1f4;white-space:nowrap}
@@ -43,7 +47,7 @@ th{position:sticky;top:0;background:#f5f8fa}
 .legend{font-size:.8rem;color:#536a7a;margin-top:8px}
 footer{max-width:1200px;margin:0 auto;padding:0 14px 20px;color:#617585;font-size:.78rem}
 @media(max-width:800px){main{grid-template-columns:1fr}.panel{order:1}.workspace{order:2}#drawing{height:58vh;min-height:330px}}
-@media(max-width:420px){main{padding:8px;gap:8px}.panel,.workspace{padding:10px}.actions{grid-template-columns:1fr 1fr}button{font-size:.83rem;padding:10px 7px}#drawing{min-height:300px}}
+@media(max-width:420px){main{padding:8px;gap:8px}.panel,.workspace{padding:10px}.actions{grid-template-columns:1fr 1fr}button{font-size:.83rem;padding:10px 7px}#drawing{min-height:300px}.manual-grid{grid-template-columns:1fr 1fr}}
 </style>
 </head>
 <body>
@@ -71,7 +75,16 @@ footer{max-width:1200px;margin:0 auto;padding:0 14px 20px;color:#617585;font-siz
     <div class="metric"><span>Puntos del polígono</span><b id="count">0</b></div>
     <div class="metric"><span>Precisión GPS</span><b id="accuracy">—</b></div>
   </div>
-  <p class="small">Cada pulsación en “Capturar punto” registra la posición GPS disponible en ese momento. La precisión depende del dispositivo, la señal y el entorno.</p>
+
+  <details class="manual-box">
+    <summary class="small" style="cursor:pointer;font-weight:600">Ingreso manual de coordenadas (respaldo)</summary>
+    <div class="manual-grid">
+      <input id="manualLat" type="number" step="any" placeholder="Latitud (ej. -15.49)">
+      <input id="manualLon" type="number" step="any" placeholder="Longitud (ej. -70.13)">
+      <button id="addManual" type="button">Añadir</button>
+    </div>
+  </details>
+
   <h2 style="margin-top:16px">Coordenadas capturadas</h2>
   <div class="coords">
     <table><thead><tr><th>#</th><th>Latitud</th><th>Longitud</th></tr></thead><tbody id="coordRows"><tr><td colspan="3">Aún no hay puntos.</td></tr></tbody></table>
@@ -97,12 +110,11 @@ footer{max-width:1200px;margin:0 auto;padding:0 14px 20px;color:#617585;font-siz
 </section>
 </main>
 <footer>
-  Requiere conexión segura HTTPS (o localhost) y permiso de ubicación. Los datos se mantienen en esta página mientras esté abierta; descargue el PNG para conservar una imagen del plano.
+  Requiere abrirse desde una dirección HTTPS (no como archivo local descargado en Android).
 </footer>
 <script>
 "use strict";
 
-// Distancia geodésica entre dos coordenadas (latitud, longitud), en metros.
 function distancia(coord1, coord2) {
   const [lat1, lon1] = coord1;
   const [lat2, lon2] = coord2;
@@ -124,11 +136,11 @@ let polygons = [];
 let current = [];
 let currentPosition = null;
 let zoom = 1;
-let view = {x:0, y:0, w:1000, h:700};
-let watchId = null;
 
-function setStatus(title, detail="") {
-  $("status").innerHTML = `<strong>${title}</strong>${detail}`;
+function setStatus(title, detail="", isError=false) {
+  const box = $("status");
+  box.className = isError ? "status error" : "status";
+  box.innerHTML = `<strong>${title}</strong>${detail}`;
 }
 function fmt(n, digits=2) { return Number(n).toFixed(digits); }
 function currentOpen() { return current.length > 0; }
@@ -149,38 +161,112 @@ function updateReadout() {
   $("zoomValue").textContent = `${Math.round(zoom*100)} %`;
 }
 
-function getPosition() {
+function registrarPunto(lat, lon, accuracy = 0) {
+  currentPosition = {lat, lon, accuracy};
+  $("lat").textContent = fmt(lat, 6);
+  $("lon").textContent = fmt(lon, 6);
+  $("accuracy").textContent = accuracy ? `±${fmt(accuracy, 1)} m` : "Manual";
+  current.push({...currentPosition, time: new Date().toISOString()});
+  setStatus(
+    "Punto capturado correctamente.",
+    `Coordenadas: ${fmt(lat, 6)}, ${fmt(lon, 6)}${accuracy ? ` · Precisión: ±${fmt(accuracy, 1)} m` : ""}.`
+  );
+  updateReadout();
+  render();
+}
+
+function solicitarGPS(altaPrecision) {
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(resolve, reject, {
+      enableHighAccuracy: altaPrecision,
+      timeout: altaPrecision ? 12000 : 15000,
+      maximumAge: 0
+    });
+  });
+}
+
+async function getPosition() {
+  const proto = window.location.protocol;
+  if (proto === "file:" || proto === "content:") {
+    setStatus(
+      "Bloqueado por abrirse como archivo local (" + proto + ")",
+      "Android Chrome bloquea el GPS en archivos locales. Súbelo a un hosting HTTPS (ej. Netlify Drop o GitHub Pages) para que funcione.",
+      true
+    );
+    return;
+  }
+
   if (!("geolocation" in navigator)) {
-    setStatus("Geolocalización no disponible.", " Este navegador o dispositivo no ofrece acceso al GPS.");
+    setStatus("Geolocalización no disponible.", "Este navegador no soporta GPS.", true);
     return;
   }
+
   if (!window.isSecureContext) {
-    setStatus("Se requiere una conexión segura.", " Abra esta página mediante HTTPS o desde localhost para permitir el acceso a la ubicación.");
+    setStatus("Contexto no seguro (" + proto + ").", "Debe abrirse con HTTPS o localhost.", true);
     return;
   }
-  setStatus("Solicitando ubicación…", " Espere a que el dispositivo obtenga una posición GPS.");
-  navigator.geolocation.getCurrentPosition(pos => {
-    currentPosition = {lat:pos.coords.latitude, lon:pos.coords.longitude, accuracy:pos.coords.accuracy};
-    $("lat").textContent = fmt(currentPosition.lat,6);
-    $("lon").textContent = fmt(currentPosition.lon,6);
-    $("accuracy").textContent = `±${fmt(currentPosition.accuracy,1)} m`;
-    const point = {...currentPosition, time: new Date().toISOString()};
-    current.push(point);
-    setStatus("Punto capturado correctamente.", ` Coordenadas: ${fmt(point.lat,6)}, ${fmt(point.lon,6)}. Precisión informada: ±${fmt(point.accuracy,1)} m.`);
-    updateReadout();
-    render();
-  }, err => {
-    const messages = {
-      1:"Permiso denegado. Autorice la ubicación en los permisos del navegador.",
-      2:"No se pudo determinar la ubicación. Compruebe el GPS y vuelva a intentarlo.",
-      3:"La solicitud de ubicación agotó el tiempo. Inténtelo nuevamente."
-    };
-    setStatus("No se pudo capturar el punto.", messages[err.code] || err.message);
-  }, {enableHighAccuracy:true, timeout:20000, maximumAge:0});
+
+  // Verificar estado de permisos antes de pedir ubicación
+  if (navigator.permissions && navigator.permissions.query) {
+    try {
+      const perm = await navigator.permissions.query({ name: "geolocation" });
+      if (perm.state === "denied") {
+        setStatus(
+          "Permiso bloqueado en este sitio.",
+          "Toca el icono junto a la barra de direcciones de Chrome → Permisos → Ubicación → Permitir, y recarga la página.",
+          true
+        );
+        return;
+      }
+    } catch (_) {}
+  }
+
+  setStatus("Solicitando ubicación GPS de alta precisión…", "Espere un momento.");
+
+  try {
+    // Intento 1: Alta precisión (satélite GPS)
+    const pos = await solicitarGPS(true);
+    registrarPunto(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
+  } catch (err1) {
+    // Si falló por tiempo o señal (no por permiso denegado), intentar con red/Wi-Fi
+    if (err1.code !== 1) {
+      setStatus("Reintentando con ubicación por red/Wi-Fi…", "El satélite tardó demasiado.");
+      try {
+        const pos2 = await solicitarGPS(false);
+        registrarPunto(pos2.coords.latitude, pos2.coords.longitude, pos2.coords.accuracy);
+        return;
+      } catch (err2) {
+        mostrarErrorGPS(err2);
+        return;
+      }
+    }
+    mostrarErrorGPS(err1);
+  }
+}
+
+function mostrarErrorGPS(err) {
+  const diagnostico = ` [Protocolo: ${window.location.protocol} | Código ${err.code}: ${err.message}]`;
+  const messages = {
+    1: "El navegador o WebView rechazó el permiso. Si usas una app editora de código, ábrelo directamente en Chrome desde una URL https://.",
+    2: "No se pudo obtener la señal GPS. Verifica que la ubicación del teléfono esté encendida.",
+    3: "Tiempo de espera agotado. Sal a un espacio más despejado e inténtalo de nuevo."
+  };
+  setStatus("No se pudo capturar el punto.", (messages[err.code] || err.message) + diagnostico, true);
+}
+
+function addManualPoint() {
+  const lat = parseFloat($("manualLat").value);
+  const lon = parseFloat($("manualLon").value);
+  if (isNaN(lat) || isNaN(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+    setStatus("Coordenadas inválidas.", "Ingresa valores válidos de latitud (-90 a 90) y longitud (-180 a 180).", true);
+    return;
+  }
+  registrarPunto(lat, lon, 0);
+  $("manualLat").value = "";
+  $("manualLon").value = "";
 }
 
 function areaPoligono(points) {
-  // Proyección local equirectangular en metros; apropiada para polígonos de extensión local.
   const lat0 = points.reduce((s,p)=>s+p.lat,0)/points.length * Math.PI/180;
   const R = 6371000;
   const xy = points.map(p=>({x:R*p.lon*Math.PI/180*Math.cos(lat0), y:R*p.lat*Math.PI/180}));
@@ -218,18 +304,11 @@ function undoPoint() {
 function clearAll() {
   if(!confirm("¿Desea borrar todos los polígonos y puntos capturados?")) return;
   polygons=[]; current=[]; zoom=1;
-  view={x:0,y:0,w:1000,h:700};
   updateReadout(); render();
   setStatus("Lienzo reiniciado.", " Puede comenzar una nueva captura.");
 }
-
 function allPoints() {
   return [...polygons.flatMap(p=>p.points),...current];
-}
-function project(points) {
-  const lat0=points.reduce((s,p)=>s+p.lat,0)/points.length*Math.PI/180;
-  const R=6371000;
-  return points.map(p=>({x:R*p.lon*Math.PI/180*Math.cos(lat0),y:-R*p.lat*Math.PI/180}));
 }
 function svgEl(tag,attrs={},text="") {
   const el=document.createElementNS(NS,tag);
@@ -255,7 +334,6 @@ function render(fit=false) {
     return;
   }
 
-  // Proyección común para que todos los polígonos compartan el mismo sistema de dibujo.
   const lat0=pts.reduce((s,p)=>s+p.lat,0)/pts.length*Math.PI/180, R=6371000;
   const projected=p=>({x:R*p.lon*Math.PI/180*Math.cos(lat0),y:-R*p.lat*Math.PI/180});
   const groups=polygons.map(p=>({points:p.points,closed:true,area:p.area}));
@@ -300,10 +378,7 @@ function render(fit=false) {
     }
   });
 }
-function setZoom(factor) {
-  zoom=Math.max(.25,Math.min(8,zoom*factor));
-  render();
-}
+function setZoom(factor) { zoom=Math.max(.25,Math.min(8,zoom*factor)); render(); }
 function fitView() { zoom=1;render(true); }
 
 function downloadPNG() {
@@ -338,6 +413,7 @@ $("export").addEventListener("click",downloadPNG);
 $("zoomIn").addEventListener("click",()=>setZoom(1.25));
 $("zoomOut").addEventListener("click",()=>setZoom(.8));
 $("fit").addEventListener("click",fitView);
+$("addManual").addEventListener("click",addManualPoint);
 updateReadout();
 </script>
 </body>
